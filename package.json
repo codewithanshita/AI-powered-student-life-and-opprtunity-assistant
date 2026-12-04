@@ -1,0 +1,49 @@
+{
+  "name": "ai-powered-student-life-and-opprtunity-assistant",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "npm run build && node --test test/*.test.cjs",
+    "dev": "npm run build && concurrently --kill-others-on-fail \"npm:dev:backend\" \"npm:dev:frontend\"",
+    "dev:backend": "node -e \"require('dotenv').config(); process.env.START_SERVER='true'; require('./dist/server.js')\"",
+    "dev:backend:mock": "node -e \"require('dotenv').config(); process.env.USE_MOCK_DATA='true'; process.env.START_SERVER='true'; require('./dist/server.js')\"",
+    "dev:mock": "npm run build && concurrently --kill-others-on-fail \"npm:dev:backend:mock\" \"npm:dev:frontend\"",
+    "dev:frontend": "vite public --config vite.config.ts --configLoader bundle --host 127.0.0.1",
+    "start": "node dist/server.js",
+    "build": "tsc -p tsconfig.json && tsc --noEmit -p tsconfig.frontend.json && vite build public --config vite.config.ts --configLoader bundle"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "@types/react-router-dom": "^5.3.3",
+    "@vitejs/plugin-react": "^6.3.0",
+    "bcryptjs": "^2.4.3",
+    "body-parser": "^2.4.0",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.5",
+    "google-auth-library": "^11.3.4",
+    "jsonwebtoken": "^9.0.3",
+    "pg": "^8.23.1",
+    "react-router-dom": "^7.18.7"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.19",
+    "@types/express": "^5.0.6",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/node": "^26.6.6",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "concurrently": "^10.0.7",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "ts-node": "^10.9.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8"
+  }
+}
