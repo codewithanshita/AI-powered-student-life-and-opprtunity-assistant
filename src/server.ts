@@ -65,6 +65,7 @@ async function fetchClerkIdentity(
 export function createApp(options: CreateAppOptions = {}): express.Express {
   const app = express();
   const production = process.env.NODE_ENV === "production";
+  if (production) app.set("trust proxy", 1);
   const clerkClientInstance = (options.clerkClient || defaultClerkClient) as ClerkUserDirectory;
   const rawPublishableKey = [
     process.env.VITE_CLERK_PUBLISHABLE_KEY,
@@ -131,6 +132,11 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
     }
     return next();
   });
+
+  const publicDir = path.join(__dirname, "public");
+  if (production && fs.existsSync(publicDir)) {
+    app.use(express.static(publicDir));
+  }
 
   const middlewareOptions: ClerkMiddlewareOptions = {
     ...(clerkPublishableKey ? { publishableKey: clerkPublishableKey } : {}),
@@ -200,7 +206,7 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
     res: express.Response,
     next: express.NextFunction,
   ): Promise<void> {
-    if (publicPaths.has(req.path)) {
+    if (!req.path.startsWith("/api") || publicPaths.has(req.path)) {
       next();
       return;
     }
@@ -245,13 +251,6 @@ export function createApp(options: CreateAppOptions = {}): express.Express {
     }
     res.json({ message: "Unified AI-Powered Student Life Platform API" });
   });
-
-  if (production) {
-    const publicDir = path.join(__dirname, "public");
-    if (fs.existsSync(publicDir)) {
-      app.use(express.static(publicDir));
-    }
-  }
   app.get("/api", (_req, res) => {
     res.json({
       name: "Unified AI-Powered Student Life Platform",
