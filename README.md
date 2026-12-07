@@ -1,5 +1,7 @@
 # Orbit — Student Life and Opportunity Assistant
 
+**Live App:** https://ai-powered-student-life-and-opprtunity.onrender.com
+
 Orbit is a React, Express, and PostgreSQL student workspace for managing assignments, tasks, deadlines, scholarships, opportunities, and AI-assisted study planning.
 
 ## Features
