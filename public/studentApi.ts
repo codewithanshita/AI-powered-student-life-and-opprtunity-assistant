@@ -1,17 +1,14 @@
 import type {
   ApiInfo,
-  AuthenticationResponse,
   Assignment,
   AssignmentInput,
   AssignmentPatch,
   ApplicationStatus,
   AssignmentAnalysis,
-  Credentials,
   DashboardPayload,
   Integration,
   Opportunity,
   OnboardingProgress,
-  RegistrationDetails,
   Scholarship,
   StudentNotification,
   StudentProfile,
@@ -19,10 +16,16 @@ import type {
   TaskInput,
   TaskPatch,
   EmailMessage,
-  GoogleAuthenticationRequest,
 } from "./types";
 
 const API_BASE = "/api";
+
+type TokenGetter = () => Promise<string | null>;
+let authTokenGetter: TokenGetter | null = null;
+
+export function setAuthTokenGetter(getter: TokenGetter | null): void {
+  authTokenGetter = getter;
+}
 
 export class ApiError extends Error {
   constructor(message: string, public readonly status: number) {
@@ -32,6 +35,7 @@ export class ApiError extends Error {
 }
 
 async function requestJson<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+  const token = authTokenGetter ? await authTokenGetter().catch(() => null) : null;
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
@@ -39,6 +43,7 @@ async function requestJson<T>(path: string, method = "GET", body?: unknown): Pro
       credentials: "same-origin",
       headers: {
         Accept: "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(body ? { "Content-Type": "application/json" } : {}),
       },
       ...(body ? { body: JSON.stringify(body) } : {}),
@@ -84,8 +89,12 @@ export const studentApi = {
     requestJson<{ message: string }>("/integrations/disconnect", "POST", { platform }),
   getNotifications: () => requestJson<StudentNotification[]>("/notifications"),
   getGmailStatus: () => requestJson<{ connected: boolean; configured: boolean }>("/integrations/gmail/status"),
-  fetchGmailEmails: (limit?: number) =>
-    requestJson<EmailMessage[]>("/integrations/gmail/emails" + (limit !== undefined ? `?limit=${limit}` : "")),
+  fetchGmailEmails: async (limit?: number) => {
+    const result = await requestJson<{ emails: EmailMessage[] }>(
+      "/integrations/gmail/emails" + (limit !== undefined ? `?limit=${limit}` : ""),
+    );
+    return result.emails;
+  },
   startGmailConnect: () => {
     window.location.href = `${API_BASE}/integrations/gmail/connect`;
   },
@@ -93,11 +102,6 @@ export const studentApi = {
     requestJson<{ message: string }>("/integrations/gmail/disconnect", "DELETE"),
   markNotificationRead: (id: number) =>
     requestJson<StudentNotification>(`/notifications/${id}/read`, "PUT", {}),
-  login: (credentials: Credentials) => requestJson<AuthenticationResponse>("/auth/login", "POST", credentials),
-  loginWithGoogle: (credential: string) =>
-    requestJson<AuthenticationResponse>("/auth/google", "POST", { credential } satisfies GoogleAuthenticationRequest),
-  register: (details: RegistrationDetails) => requestJson<AuthenticationResponse>("/auth/register", "POST", details),
-  logout: () => requestJson<{ message: string }>("/auth/logout", "POST", {}),
   getOnboardingProgress: () => requestJson<OnboardingProgress>("/auth/me/onboarding"),
   updateOnboardingProgress: (progress: OnboardingProgress) =>
     requestJson<OnboardingProgress>("/auth/me/onboarding", "PUT", progress),

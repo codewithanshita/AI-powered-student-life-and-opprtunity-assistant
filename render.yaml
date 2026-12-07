@@ -6,28 +6,30 @@ services:
     buildCommand: npm run build
     startCommand: node dist/server.js
     envVars:
-      NODE_ENV:
-        production
-      USE_MOCK_DATA:
-        false
-      PORT:
-        "$PORT"
-      JWT_SECRET:
-        "$JWT_SECRET"
-      DATABASE_URL:
-        "${{postgres.postgres.database_url}}"
-      AI_BASE_URL:
-        "$AI_BASE_URL"
-      AI_MODEL:
-        "$AI_MODEL"
-      AI_API_KEY:
-        "$AI_API_KEY"
-      FRONTEND_URL:
-        "$FRONTEND_URL"
-    postgres:
-      database: ai-powered-student-life
-      username: postgres
-      autoRender: false
+      - key: NODE_ENV
+        value: production
+      - key: USE_MOCK_DATA
+        value: "false"
+      - key: PORT
+        sync: false
+      - key: CLERK_PUBLISHABLE_KEY
+        sync: false
+      - key: VITE_CLERK_PUBLISHABLE_KEY
+        sync: false
+      - key: CLERK_SECRET_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_URL_UNPOOLED
+        sync: false
+      - key: AI_BASE_URL
+        sync: false
+      - key: AI_MODEL
+        sync: false
+      - key: AI_API_KEY
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
     healthCheckPath: /api/health
     healthCheckTimeout: 5
     healthCheckInterval: 30

@@ -1,5 +1,6 @@
 export interface StudentProfile {
   id: number;
+  clerk_id?: string;
   name: string;
   email: string;
   role?: string;
@@ -23,23 +24,6 @@ export interface OnboardingProgress {
     preferredCategories?: string[];
     selectedPlatforms?: string[];
   };
-}
-
-export interface Credentials {
-  email: string;
-  password: string;
-}
-
-export interface RegistrationDetails extends Credentials {
-  name: string;
-}
-
-export interface AuthenticationResponse {
-  user: StudentProfile;
-}
-
-export interface GoogleAuthenticationRequest {
-  credential: string;
 }
 
 export interface Assignment {

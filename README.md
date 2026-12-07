@@ -1,117 +1,104 @@
-# Orbit Student Life and Opportunity Assistant
+# Orbit — Student Life and Opportunity Assistant
 
-Orbit is a React and Express student workspace for managing assignments, tasks, deadlines, scholarships, opportunities, and AI-assisted study planning. The default local setup uses isolated in-memory mock data; it does not need PostgreSQL.
+Orbit is a React, Express, and PostgreSQL student workspace for managing assignments, tasks, deadlines, scholarships, opportunities, and AI-assisted study planning.
 
 ## Features
 
-- Email/password registration and login, Google Identity Services sign-in, session cookies, logout, and profile editing.
-- Assignment and task CRUD, completion tracking, priorities, and due dates.
-- Opportunity and scholarship lists with saved state and application tracking.
-- Personalized dashboard, deadline summaries, and read/unread notifications.
-- AI assignment analysis and chat through a server-side OpenAI-compatible API.
-- Gmail read-only OAuth integration when Google OAuth credentials are configured.
-- Light/dark theme and responsive dashboard layout.
-
-External data providers and OAuth connections are not simulated as successful. The other integration cards explain when a provider's official OAuth flow is unavailable.
+- **Clerk Authentication**: Sign-up, sign-in, Google social login, and user profile menu via `@clerk/react` and `@clerk/express`.
+- **Assignments & Tasks CRUD**: Completion tracking, priorities (`High`, `Medium`, `Low`), categories, and due dates.
+- **Opportunities & Scholarships**: Filterable catalog with saved bookmarks, application tracking (`Interested`, `Applied`, `Shortlisted`, `Rejected`, `Selected`), and compatibility scoring.
+- **Personalized Dashboard & Notifications**: Overview metrics, upcoming deadlines, application progress, and read/unread notifications.
+- **AI Assignment Assistant & AI Chat**: Powered by any OpenAI-compatible `/chat/completions` API (such as Groq or OpenAI) to turn instructions into reviewable task drafts and answer study-planning questions.
+- **Neon PostgreSQL & Mock Mode**: Persistent storage on Neon PostgreSQL (`USE_MOCK_DATA=false`) or isolated in-memory mock mode (`USE_MOCK_DATA=true`) for offline testing.
+- **Light/Dark Theme**: Responsive dashboard UI with theme persistence.
 
 ## Technology
 
-- **React 19 and TypeScript** provide the typed, interactive frontend.
-- **Vite** serves the frontend during development and creates the production assets.
-- **Node.js and Express 5** provide the authenticated JSON API.
-- **PostgreSQL and `pg`** are available for persistent database mode; mock mode is the default local development option.
-- **bcryptjs and JWT HttpOnly cookies** support password hashing and browser sessions.
-- **Google Identity Services and `google-auth-library`** implement Google account sign-in.
-- **OpenAI-compatible chat completions** power optional AI features; provider credentials stay on the backend.
+- **Frontend:** React 19, TypeScript, Vite, `@clerk/react`
+- **Backend:** Node.js, Express 5, TypeScript, `@clerk/express`
+- **Database:** Neon PostgreSQL (`pg`) with pooled runtime queries and unpooled migrations
+- **AI:** OpenAI-compatible chat completions (configured for Groq by default)
 
 ## Requirements
 
-- Node.js 20.19+ or 22.12+.
-- npm.
+- Node.js 20.19+ or 22.12+
+- npm
 
-## Run locally (mock mode)
+## Run Locally
 
-From the project directory:
+1. Install dependencies:
 
-```powershell
+```bash
 npm install
-Copy-Item .env.example .env
+```
+
+2. Create `.env` from `.env.example`:
+
+```bash
+cp .env.example .env
+```
+
+3. Fill in your keys in `.env` (or pull them with `clerk env pull --file .env` and `neon deploy`):
+   - **Clerk:** `VITE_CLERK_PUBLISHABLE_KEY`, `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`
+   - **Database:** `USE_MOCK_DATA=false` with `DATABASE_URL` and `DATABASE_URL_UNPOOLED` (or set `USE_MOCK_DATA=true` to run without PostgreSQL)
+   - **AI (optional):** `AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY` (e.g., Groq `https://api.groq.com/openai/v1` with `openai/gpt-oss-120b`)
+   - **Port:** On macOS, use `PORT=5001` in `.env` to avoid AirPlay Receiver on port `5000`.
+
+4. Start both backend and frontend:
+
+```bash
 npm run dev
 ```
 
-The supplied `.env.example` sets `USE_MOCK_DATA=true`. The backend runs at `http://127.0.0.1:5000` and the Vite frontend at `http://127.0.0.1:5173`. You can also use `npm run dev:mock`, which explicitly forces mock mode.
+* **Frontend (Vite):** `http://127.0.0.1:5173/`
+* **Backend (Express API):** `http://127.0.0.1:5001/` (or `PORT` from `.env`)
 
-Mock records are kept in process memory, scoped per account, and reset when the backend restarts. Google sign-in and AI features need their respective credentials; without them, the app reports that they are not configured rather than returning a fake success.
+*(Note for Brave users: turn off Brave Shields for `127.0.0.1` if Clerk is blocked from reaching `*.clerk.accounts.dev`.)*
 
-Keep actual secrets in `.env`. Never commit `.env` or place server credentials in a `VITE_` variable. The checked-in `.env.example` contains placeholders only.
+## Adding Calendar & Other Items Manually (No Google Cloud Required)
 
-## Environment variables
+You do **not** need a Google Cloud project or OAuth app to use Orbit:
+
+1. **Calendar & Exam Deadlines (Manual):**
+   - Use **Assignments** or **Tasks** in the dashboard to add classes, exams, events, and deadlines with dates, categories, and priorities.
+   - Or copy/paste event descriptions, syllabi, or announcement emails into **AI Assignment Assistant** — it automatically extracts the title, subject, due date, and subtasks for you to review and save.
+   - *(Optional iCal alternative)*: If you want automatic calendar sync later without Google Cloud, use a private **`.ics` (iCalendar) feed URL** from Google Calendar (*Settings → Integrate calendar → Secret address in iCal format*), Apple Calendar, or your college portal.
+2. **Email / Announcements (Without Google Cloud):**
+   - Paste any email or notice text into **AI Assignment Assistant** to turn it into structured tasks.
+   - *(Optional IMAP alternative)*: Instead of Google Cloud OAuth, Gmail/Outlook support **App Passwords + IMAP** on the backend.
+   - *(Optional Google Cloud Gmail OAuth)*: If you still want 1-click Gmail read-only sync, see [docs/GMAIL_SETUP.md](docs/GMAIL_SETUP.md).
+3. **Other Platforms (`Calendar`, `Classroom`, `GitHub`, `LinkedIn`, `WhatsApp`, `Instagram`):**
+   - Shown as **Coming soon** in **Connections** and are never simulated as connected.
+
+## Environment Variables
 
 | Variable | Purpose |
 | --- | --- |
-| `NODE_ENV` | Use `development` locally. |
-| `USE_MOCK_DATA` | Set to `true` for the default in-memory development mode. |
-| `PORT` | Backend port; defaults to `5000`. |
-| `FRONTEND_URL` | Frontend origin used for CORS and OAuth redirects. |
-| `JWT_SECRET` | Server-side session signing secret; production requires at least 32 bytes. |
-| `BCRYPT_SALT_ROUNDS` | Password hash cost; supported values are 10 through 14. |
-| `VITE_GOOGLE_CLIENT_ID` | Public Google Identity Services web client ID used by the frontend. |
-| `GOOGLE_SIGNIN_CLIENT_ID` | Matching server-side audience for Google ID-token verification. |
-| `AI_API_KEY` | Optional backend-only API key for the configured AI provider. |
-| `AI_BASE_URL` | Optional OpenAI-compatible API base URL. |
-| `AI_MODEL` | Optional model identifier. |
-| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Backend-only Gmail OAuth settings; see [Gmail setup](docs/GMAIL_SETUP.md). |
-| `DATABASE_URL` | PostgreSQL connection string used only when `USE_MOCK_DATA=false`. |
-
-Use the dedicated Google sign-in setup guide in [docs/GOOGLE_SIGNIN_SETUP.md](docs/GOOGLE_SIGNIN_SETUP.md). Gmail OAuth is a separate consent flow from account sign-in.
-
-## Project structure
-
-```text
-src/
-  ai/                 AI provider and assignment analysis
-  middleware/         Express error handling
-  routes/             Authenticated API routes
-  services/           Gmail OAuth service
-  server.ts           Express app and server startup
-  mockRepository.ts   In-memory, per-user repositories
-public/
-  App.tsx             Main authenticated dashboard
-  *Section.tsx        Dashboard feature sections
-  studentApi.ts       Frontend API client
-  styles.css          Orbit UI styles
-test/                 Node test-runner API and service tests
-docs/                 Provider setup guides
-```
+| `NODE_ENV` | `development` locally, `production` when hosted. |
+| `USE_MOCK_DATA` | `false` for Neon PostgreSQL, `true` for in-memory mock data. |
+| `PORT` | Backend port (`5001` recommended on macOS; `5000` default). |
+| `FRONTEND_URL` | Frontend origin for CORS and origin checks (e.g., `http://127.0.0.1:5173`). |
+| `VITE_CLERK_PUBLISHABLE_KEY` | Clerk publishable key for Vite frontend (`pk_test_...` / `pk_live_...`). |
+| `CLERK_PUBLISHABLE_KEY` | Clerk publishable key for Express backend. |
+| `CLERK_SECRET_KEY` | Clerk secret key for Express backend (`sk_test_...` / `sk_live_...`). |
+| `DATABASE_URL` | Pooled PostgreSQL connection string (used at runtime). |
+| `DATABASE_URL_UNPOOLED` | Direct PostgreSQL connection string (used for migrations). |
+| `AI_BASE_URL` | OpenAI-compatible API base URL (e.g., `https://api.groq.com/openai/v1`). |
+| `AI_MODEL` | Model name (e.g., `openai/gpt-oss-120b`). |
+| `AI_API_KEY` | Backend-only AI API key. |
 
 ## Commands
 
-```powershell
-npm run dev          # Build, then run backend and frontend
-npm run dev:mock     # Force mock mode, then run backend and frontend
-npm test             # Build and run the test suite
-npm run build        # Backend compile, frontend type-check, and Vite production build
-npm start            # Start the compiled backend
+```bash
+npm run dev       # Build TypeScript + Vite, then run backend and frontend
+npm run dev:mock  # Force mock mode, then run backend and frontend
+npm test          # Build and run the Node test suite
+npm run build     # Compile backend, type-check frontend, and build dist/public/
+npm start         # Run compiled production server (serves API + dist/public/)
 ```
 
-When using PostgreSQL mode (`USE_MOCK_DATA=false`), provide a valid `DATABASE_URL`; the server initializes the schema at startup. Mock mode never contacts PostgreSQL. Do not use mock mode for production.
+## Hosting (Render / Railway)
 
-## AI behavior
-
-AI endpoints require `AI_API_KEY` and `AI_MODEL`. If these are missing or the provider is unavailable, the API returns an explicit error. Assignment analysis produces a reviewable draft; it does not save assignments or tasks automatically, and it asks the student to confirm ambiguous deadlines.
-
-## Integrations and limitations
-
-- Google account sign-in verifies an ID token. It does not grant Gmail access.
-- Gmail uses the official read-only OAuth scope and returns message metadata only. For this implementation, OAuth state and Gmail tokens are held in backend memory and are lost on restart; configure it for local evaluation only, not as durable production credential storage.
-- Google Classroom, Calendar, WhatsApp, LinkedIn, GitHub, and Instagram do not have configured provider OAuth flows in this project. The UI does not report them as connected.
-- Real external sign-in, Gmail access, and AI responses cannot be validated without credentials and provider approval.
-
-## Security notes
-
-Passwords are hashed with bcrypt. Session JWTs are sent in HttpOnly, SameSite cookies and checked against server-side session state. Private API records are scoped to the signed-in user and database queries use parameters. Authentication endpoints are rate limited, request bodies are size limited, and non-safe API requests require an allowed origin.
-
-## Tests
-
-Run `npm test` to compile both projects and execute the Node test suite. Tests cover authentication and Google-token verification, user-isolated mock CRUD, dashboards, notifications, AI provider success/error behavior, and Gmail OAuth service behavior. They do not make real Google or AI provider requests and are not browser end-to-end tests.
-"# AI-powered-student-life-and-opprtunity-assistant" 
+1. Set **Build Command** to `npm install && npm run build` and **Start Command** to `npm start`.
+2. Set **Health Check Path** to `/api/health`.
+3. Add all environment variables above in your host dashboard with `NODE_ENV=production`, `USE_MOCK_DATA=false`, and `FRONTEND_URL=https://<your-live-domain>`.

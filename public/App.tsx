@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { UserButton, useAuth, useUser } from "@clerk/react";
 import AuthPage from "./AuthPage";
 import AiAssistantSection from "./AiAssistantSection";
 import AiChatSection from "./AiChatSection";
@@ -7,7 +8,7 @@ import IntegrationSection from "./IntegrationSection";
 import ManagementSection from "./ManagementSection";
 import NotificationCenter from "./NotificationCenter";
 import ProfileEditor from "./ProfileEditor";
-import { ApiError, studentApi } from "./studentApi";
+import { setAuthTokenGetter, studentApi } from "./studentApi";
 import { DateLabel, EmptyState, LoadingRows, MetricCard, SectionCard, SectionError } from "./components";
 import type { DashboardData, DashboardFeedItem } from "./types";
 
@@ -41,10 +42,6 @@ function dateOrder(left?: string | null, right?: string | null): number {
   return new Date(left || "").getTime() - new Date(right || "").getTime();
 }
 
-function initials(name: string): string {
-  return name.split(/\s+/).slice(0, 2).map((part) => part[0] || "").join("").toUpperCase() || "S";
-}
-
 function greetingForTime(date = new Date()): string {
   const hour = date.getHours();
   if (hour < 12) return "Good morning";
@@ -66,13 +63,13 @@ function FeedRow({ item }: { item: DashboardFeedItem }) {
 }
 
 export default function App() {
+  const { isLoaded, isSignedIn, getToken } = useAuth();
+  const { user: clerkUser } = useUser();
   const [data, setData] = useState<DashboardData>({});
   const [profile, setProfile] = useState<DashboardData["profile"]>();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
-  const [authStatus, setAuthStatus] = useState<"checking" | "authenticated" | "signed-out" | "unavailable">("checking");
-  const [authNotice, setAuthNotice] = useState("");
-  const [signingOut, setSigningOut] = useState(false);
+  const [syncError, setSyncError] = useState("");
   const [profileEditorOpen, setProfileEditorOpen] = useState(false);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [activeSection, setActiveSection] = useState("overview");
@@ -80,6 +77,11 @@ export default function App() {
     try { return localStorage.getItem("student-assistant-theme") === "dark"; }
     catch { return false; }
   });
+
+  useEffect(() => {
+    setAuthTokenGetter(getToken);
+    return () => setAuthTokenGetter(null);
+  }, [getToken]);
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
@@ -107,55 +109,31 @@ export default function App() {
     setLoading(false);
   }, []);
 
-  const checkSession = useCallback(async () => {
-    setAuthStatus("checking");
-    setAuthNotice("");
+  const syncWorkspace = useCallback(async () => {
+    setAuthTokenGetter(getToken);
+    setSyncError("");
     try {
       const currentUser = await studentApi.getProfile();
       setProfile(currentUser);
-      setAuthStatus("authenticated");
       void loadDashboard();
     } catch (error) {
-      setProfile(undefined);
-      if (error instanceof ApiError && error.status === 401) {
-        setAuthStatus("signed-out");
-      } else {
-        setAuthStatus("unavailable");
-        setAuthNotice(error instanceof Error ? error.message : "Unable to check your sign-in. Please try again.");
-      }
+      setSyncError(error instanceof Error ? error.message : "Unable to load your workspace. Please try again.");
+      setLoading(false);
     }
-  }, [loadDashboard]);
+  }, [getToken, loadDashboard]);
 
-  const handleAuthenticated = useCallback((user: NonNullable<DashboardData["profile"]>) => {
-    setProfile(user);
-    setAuthStatus("authenticated");
-    setAuthNotice("");
-    void loadDashboard();
-  }, [loadDashboard]);
-
-  const handleLogout = useCallback(async () => {
-    setSigningOut(true);
-    try {
-      await studentApi.logout();
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (!isSignedIn) {
       setProfile(undefined);
       setData({});
       setErrors({});
-      setAuthStatus("signed-out");
-      setAuthNotice("");
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 401) {
-        setProfile(undefined);
-        setData({});
-        setAuthStatus("signed-out");
-      } else {
-        setAuthNotice(error instanceof Error ? error.message : "We could not sign you out. Please try again.");
-      }
-    } finally {
-      setSigningOut(false);
+      setSyncError("");
+      setLoading(false);
+      return;
     }
-  }, []);
-
-  useEffect(() => { void checkSession(); }, [checkSession]);
+    void syncWorkspace();
+  }, [isLoaded, isSignedIn, syncWorkspace]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = darkMode ? "dark" : "light";
@@ -190,8 +168,10 @@ export default function App() {
   );
   const opportunities = data.opportunities || [];
 
+  const displayName = profile?.name || clerkUser?.fullName || clerkUser?.firstName || "Student";
+  const displayEmail = profile?.email || clerkUser?.primaryEmailAddress?.emailAddress || "";
   const totalErrors = Object.keys(errors).length;
-  const firstName = profile?.name?.trim().split(/\s+/)[0] || "there";
+  const firstName = displayName.trim().split(/\s+/)[0] || "there";
   const pendingAssignmentCount = pendingAssignments.length;
   const pendingTaskCount = pendingTasks.length;
   const highPriorityCount = highPriorityTasks.length || pendingTasks.filter((task) => task.priority?.toLowerCase() === "high").length;
@@ -207,11 +187,20 @@ export default function App() {
     .sort((left, right) => dateOrder(left.deadline, right.deadline))
     .slice(0, 4);
 
-  if (authStatus === "checking") {
+  if (!isLoaded) {
     return <main className="auth-checking"><span className="brand-mark" aria-hidden="true">S</span><span className="auth-spinner" aria-hidden="true" />Checking your sign-in…</main>;
   }
-  if (authStatus !== "authenticated" || !profile) {
-    return <AuthPage onAuthenticated={handleAuthenticated} notice={authNotice || undefined} onRetry={authStatus === "unavailable" ? () => void checkSession() : undefined} />;
+  if (!isSignedIn) {
+    return <AuthPage />;
+  }
+  if (syncError && !profile) {
+    return (
+      <main className="auth-checking">
+        <span className="brand-mark" aria-hidden="true">S</span>
+        <span>{syncError}</span>
+        <button className="refresh-button" type="button" onClick={() => void syncWorkspace()}>Retry</button>
+      </main>
+    );
   }
 
   return (
@@ -229,13 +218,12 @@ export default function App() {
             {darkMode ? "☼" : "☾"}
           </button>
           <NotificationCenter items={data.notifications || []} error={errors.notifications} onChanged={loadDashboard} />
-          <div className="profile-chip" title={profile?.email || "Student profile"}>
-            <span className="avatar">{initials(profile?.name || "Student")}</span>
-            <span className="profile-name">{profile?.name || (loading ? "Loading profile…" : "Student")}</span>
-            <button className="profile-edit-button" type="button" onClick={() => setProfileEditorOpen(true)}>Edit profile</button>
-            <button className="logout-button" type="button" onClick={() => void handleLogout()} disabled={signingOut}>
-              {signingOut ? "Signing out…" : "Sign out"}
-            </button>
+          <div className="profile-chip" title={displayEmail || "Student profile"}>
+            <UserButton />
+            <span className="profile-name">{displayName}</span>
+            {profile && (
+              <button className="profile-edit-button" type="button" onClick={() => setProfileEditorOpen(true)}>Edit profile</button>
+            )}
           </div>
         </div>
       </header>

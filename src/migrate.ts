@@ -1,22 +1,32 @@
 import "dotenv/config";
-import { closeDB, pool } from "./db";
+import { Pool } from "pg";
+import { closeDB } from "./db";
 
 export async function runMigrations(): Promise<void> {
-  const client = await pool.connect();
-  
+  const migrationUrl = process.env.DATABASE_URL_UNPOOLED?.trim() || process.env.DATABASE_URL?.trim();
+  if (!migrationUrl) {
+    throw new Error("DATABASE_URL_UNPOOLED or DATABASE_URL must be set to run migrations.");
+  }
+
+  const migrationPool = new Pool({ connectionString: migrationUrl });
+  const client = await migrationPool.connect();
+
   try {
     // Create users table
     await client.query(`
       CREATE TABLE IF NOT EXISTS users (
         id SERIAL PRIMARY KEY,
+        clerk_id VARCHAR(255) UNIQUE,
         name VARCHAR(100) NOT NULL,
         email VARCHAR(100) UNIQUE NOT NULL,
-        password VARCHAR(255) NOT NULL,
+        password VARCHAR(255),
         role VARCHAR(20) DEFAULT 'student',
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
     `);
+    await client.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS clerk_id VARCHAR(255) UNIQUE;`);
+    await client.query(`ALTER TABLE users ALTER COLUMN password DROP NOT NULL;`);
     console.log('Users table created/verified');
 
     await client.query(`
@@ -153,13 +163,16 @@ export async function runMigrations(): Promise<void> {
     await client.query(`
       CREATE TABLE IF NOT EXISTS user_preferences (
         id SERIAL PRIMARY KEY,
-        user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+        user_id INTEGER UNIQUE REFERENCES users(id) ON DELETE CASCADE,
         theme VARCHAR(20) DEFAULT 'light',
         notification_settings JSONB DEFAULT '{}',
         ai_enabled BOOLEAN DEFAULT true,
+        onboarding_progress JSONB DEFAULT '{"step":0,"completed":false,"collectedData":{}}',
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
     `);
+    await client.query(`ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS onboarding_progress JSONB DEFAULT '{"step":0,"completed":false,"collectedData":{}}';`);
+    await client.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_user_preferences_user_id ON user_preferences(user_id);`);
     await client.query(`
       CREATE TABLE IF NOT EXISTS integration_data (
         id SERIAL PRIMARY KEY,
@@ -198,9 +211,35 @@ export async function runMigrations(): Promise<void> {
     
     console.log('All indexes created/verified');
 
+    const oppCount = await client.query(`SELECT COUNT(*)::int AS count FROM opportunities;`);
+    if ((oppCount.rows[0]?.count ?? 0) === 0) {
+      await client.query(`
+        INSERT INTO opportunities (title, description, source, deadline, category, eligibility, location, link)
+        VALUES
+          ('Summer Data Research Internship', 'Work with a faculty team on student success analytics.', 'University Research Office', CURRENT_TIMESTAMP + INTERVAL '12 days', 'Internship', 'Undergraduate students with basic data analysis experience.', 'Campus research lab', 'https://example.edu/careers/research-internship'),
+          ('Student Innovation Challenge', 'Pitch a practical solution to a campus community need.', 'Student Engagement', CURRENT_TIMESTAMP + INTERVAL '20 days', 'Competition', 'Current students; teams of up to four are welcome.', 'Online and campus showcase', 'https://example.edu/students/innovation'),
+          ('Campus Sustainability Hackathon', 'Build a prototype to help reduce campus waste.', 'Office of Sustainability', CURRENT_TIMESTAMP + INTERVAL '9 days', 'Hackathon', 'Open to all enrolled students.', 'Innovation Hall', 'https://example.edu/sustainability/hackathon'),
+          ('Peer Learning Assistant', 'Support first-year students in weekly study sessions.', 'Academic Success Center', CURRENT_TIMESTAMP + INTERVAL '16 days', 'Job', 'Good standing and a B or higher in the supported course.', 'On campus', 'https://example.edu/jobs/peer-learning');
+      `);
+      console.log('Seeded initial opportunities');
+    }
+
+    const schCount = await client.query(`SELECT COUNT(*)::int AS count FROM scholarships;`);
+    if ((schCount.rows[0]?.count ?? 0) === 0) {
+      await client.query(`
+        INSERT INTO scholarships (name, provider, description, amount, deadline, eligibility, state, link)
+        VALUES
+          ('Future Leaders Scholarship', 'Student Opportunity Fund', 'Merit award for students demonstrating leadership and service.', '$2,500', CURRENT_TIMESTAMP + INTERVAL '18 days', 'Undergraduate students with a 3.0 GPA and community involvement.', 'All States', 'https://example.edu/aid/future-leaders'),
+          ('STEM Opportunity Grant', 'STEM Education Foundation', 'Support for students pursuing science, technology, engineering, or math.', '$1,500', CURRENT_TIMESTAMP + INTERVAL '30 days', 'Enrolled in an eligible STEM program; financial need considered.', 'All States', 'https://example.edu/aid/stem-opportunity'),
+          ('Community Impact Award', 'Campus Alumni Association', 'Recognizes students who make a positive difference in their communities.', '$1,000', CURRENT_TIMESTAMP + INTERVAL '25 days', 'Submit a brief description of a community service project.', 'All States', 'https://example.edu/aid/community-impact');
+      `);
+      console.log('Seeded initial scholarships');
+    }
+
     console.log('\\nAll migrations completed successfully!');
   } finally {
     client.release();
+    await migrationPool.end();
   }
 }
 

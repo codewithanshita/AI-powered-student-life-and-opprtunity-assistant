@@ -37,6 +37,7 @@ const collections: Record<MockCollection, MockRecord[]> = {
 
 const demoUser = {
   id: 1,
+  clerk_id: "clerk_demo_user",
   name: "Alex Morgan",
   email: "alex.morgan@example.test",
   role: "student",
@@ -47,12 +48,11 @@ const demoUser = {
     collectedData: {},
   }),
 };
-const users: Array<MockRecord> = [{ ...demoUser, password: "" }];
+const users: Array<MockRecord> = [{ ...demoUser }];
 let nextUserId = 2;
 
 const integrations: MockRecord[] = [];
 let nextIntegrationId = 1;
-const sessions = new Map<string, { userId: number; expiresAt: number }>();
 const notifications = new Map<number, MockRecord[]>();
 let nextNotificationId = 1;
 type Tracking = { saved: boolean; application_status: string | null; updated_at: string };
@@ -175,9 +175,7 @@ export function deleteRecord(collection: MockCollection, id: number, userId = 1)
 
 export function getDemoUser(): MockRecord {
   const demo = users.find((user) => user.id === 1);
-  if (!demo) return clone(demoUser);
-  const { password: _password, ...safeUser } = demo;
-  return clone(safeUser);
+  return clone(demo || demoUser);
 }
 
 export function findMockUserByEmail(email: string): MockRecord | undefined {
@@ -185,23 +183,43 @@ export function findMockUserByEmail(email: string): MockRecord | undefined {
   return user ? clone(user) : undefined;
 }
 
-export function getMockUserForLogin(email: string): MockRecord | undefined {
-  const user = users.find((item) => item.email.toLowerCase() === email.toLowerCase());
+export function findMockUserByClerkId(clerkId: string): MockRecord | undefined {
+  const user = users.find((item) => item.clerk_id === clerkId);
   return user ? clone(user) : undefined;
 }
 
-export function createMockUser(name: string, email: string, password: string): MockRecord {
-  const user = { ...demoUser, id: nextUserId++, name, email, password, created_at: new Date().toISOString() };
+export function findOrCreateMockUserByClerkId(
+  clerkId: string,
+  details?: { name?: string; email?: string },
+): MockRecord {
+  const existingByClerk = users.find((item) => item.clerk_id === clerkId);
+  if (existingByClerk) return clone(existingByClerk);
+
+  const normalizedEmail = details?.email?.trim().toLowerCase();
+  if (normalizedEmail) {
+    const existingByEmail = users.find((item) => item.email.toLowerCase() === normalizedEmail);
+    if (existingByEmail) {
+      existingByEmail.clerk_id = clerkId;
+      if (details?.name?.trim()) existingByEmail.name = details.name.trim();
+      return clone(existingByEmail);
+    }
+  }
+
+  const user = {
+    ...demoUser,
+    id: nextUserId++,
+    clerk_id: clerkId,
+    name: details?.name?.trim() || "Student",
+    email: normalizedEmail || `${clerkId}@clerk.local`,
+    created_at: new Date().toISOString(),
+  };
   users.push(user);
-  const { password: _password, ...safeUser } = user;
-  return clone(safeUser);
+  return clone(user);
 }
 
 export function getMockUserById(id: number): MockRecord | undefined {
   const user = users.find((item) => item.id === id);
-  if (!user) return undefined;
-  const { password: _password, ...safeUser } = user;
-  return clone(safeUser);
+  return user ? clone(user) : undefined;
 }
 
 // Onboarding progress tracking per user
@@ -267,8 +285,7 @@ export function updateMockUserName(id: number, name: string): MockRecord | undef
   const user = users.find((item) => item.id === id);
   if (!user) return undefined;
   user.name = name;
-  const { password: _password, ...safeUser } = user;
-  return clone(safeUser);
+  return clone(user);
 }
 
 export function updateMockUserProfile(id: number, profile: Partial<StudentProfile> & { name?: string }): MockRecord | undefined {
@@ -296,8 +313,7 @@ export function updateMockUserProfile(id: number, profile: Partial<StudentProfil
   if (profile.relevantExperienceAndProjects !== undefined) user.relevantExperienceAndProjects = profile.relevantExperienceAndProjects;
   if (profile.certifications !== undefined) user.certifications = profile.certifications;
   
-  const { password: _password, ...safeUser } = user;
-  return clone(safeUser);
+  return clone(user);
 }
 
 export function listMockIntegrations(userId: number): MockRecord[] {
@@ -326,24 +342,6 @@ export function markMockNotificationRead(userId: number, notificationId: number)
   if (!notification) return undefined;
   notification.read = true;
   return clone(notification);
-}
-
-export function createMockSession(id: string, userId: number, expiresAt: Date): void {
-  sessions.set(id, { userId, expiresAt: expiresAt.getTime() });
-}
-
-export function hasMockSession(id: string, userId: number): boolean {
-  const session = sessions.get(id);
-  if (!session) return false;
-  if (session.expiresAt <= Date.now()) {
-    sessions.delete(id);
-    return false;
-  }
-  return session.userId === userId;
-}
-
-export function deleteMockSession(id: string, userId: number): void {
-  if (sessions.get(id)?.userId === userId) sessions.delete(id);
 }
 
 export function saveMockIntegration(userId: number, values: MockRecord): MockRecord {

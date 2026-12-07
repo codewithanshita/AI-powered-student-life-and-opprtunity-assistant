@@ -22,3 +22,5 @@ types.ts
 
 # Local PostgreSQL installer
 postgresql-installer.exe
+.neon
+.DS_Store

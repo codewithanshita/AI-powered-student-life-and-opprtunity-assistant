@@ -4,13 +4,16 @@
 -- Create users table
 CREATE TABLE IF NOT EXISTS users (
   id SERIAL PRIMARY KEY,
+  clerk_id VARCHAR(255) UNIQUE,
   name VARCHAR(100) NOT NULL,
   email VARCHAR(100) UNIQUE NOT NULL,
-  password VARCHAR(255) NOT NULL,
+  password VARCHAR(255),
   role VARCHAR(20) DEFAULT 'student',
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+ALTER TABLE users ADD COLUMN IF NOT EXISTS clerk_id VARCHAR(255) UNIQUE;
+ALTER TABLE users ALTER COLUMN password DROP NOT NULL;
 
 -- Opaque session IDs let logout revoke a signed session immediately.
 CREATE TABLE IF NOT EXISTS user_sessions (
@@ -117,12 +120,15 @@ CREATE TABLE IF NOT EXISTS user_integrations (
 
 CREATE TABLE IF NOT EXISTS user_preferences (
   id SERIAL PRIMARY KEY,
-  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  user_id INTEGER UNIQUE REFERENCES users(id) ON DELETE CASCADE,
   theme VARCHAR(20) DEFAULT 'light',
   notification_settings JSONB DEFAULT '{}',
   ai_enabled BOOLEAN DEFAULT true,
+  onboarding_progress JSONB DEFAULT '{"step":0,"completed":false,"collectedData":{}}',
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS onboarding_progress JSONB DEFAULT '{"step":0,"completed":false,"collectedData":{}}';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_user_preferences_user_id ON user_preferences(user_id);
 
 CREATE TABLE IF NOT EXISTS integration_data (
   id SERIAL PRIMARY KEY,

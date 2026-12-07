@@ -1,16 +1,16 @@
 import { useEffect, useState } from "react";
 import { studentApi } from "./studentApi";
-import type { Integration } from "./types";
+import type { EmailMessage, Integration } from "./types";
 import { SectionCard, SectionError } from "./components";
 
 const platforms = [
-  "Google account",
   "Gmail",
+  "Google account",
   "Google Calendar",
   "Google Classroom",
-  "WhatsApp",
-  "LinkedIn",
   "GitHub",
+  "LinkedIn",
+  "WhatsApp",
   "Instagram",
 ];
 
@@ -26,6 +26,8 @@ export default function IntegrationSection({ items, loading, error, onChanged }:
   const [message, setMessage] = useState("");
   const [actionError, setActionError] = useState("");
   const [gmailStatus, setGmailStatus] = useState<{ connected: boolean; configured: boolean } | null>(null);
+  const [emails, setEmails] = useState<EmailMessage[]>([]);
+  const [emailsLoading, setEmailsLoading] = useState(false);
   const integrationByPlatform = new Map(items.map((item) => [item.platform, item]));
   const connectedCount = items.filter((item) => item.status === "connected").length + Number(gmailStatus?.connected === true);
 
@@ -40,34 +42,40 @@ export default function IntegrationSection({ items, loading, error, onChanged }:
     }
 
     studentApi.getGmailStatus().then((status) => {
-      if (active) setGmailStatus(status);
+      if (!active) return;
+      setGmailStatus(status);
+      if (status.connected) {
+        setEmailsLoading(true);
+        studentApi.fetchGmailEmails(5).then((list) => {
+          if (active) setEmails(list);
+        }).catch(() => {
+          if (active) setEmails([]);
+        }).finally(() => {
+          if (active) setEmailsLoading(false);
+        });
+      }
     }).catch((requestError) => {
       if (active) setActionError(requestError instanceof Error ? requestError.message : "Gmail status could not be loaded.");
     });
     return () => { active = false; };
   }, []);
 
-  async function update(platform: string, integration?: Integration) {
+  async function update(platform: string) {
+    if (platform !== "Gmail") return;
     setBusyPlatform(platform);
     setMessage("");
     setActionError("");
     try {
-      if (platform === "Gmail") {
-        if (gmailStatus?.connected) {
-          const result = await studentApi.disconnectGmail();
-          setGmailStatus((current) => current ? { ...current, connected: false } : current);
-          setMessage(result.message);
-        } else if (!gmailStatus?.configured) {
-          setActionError("Gmail OAuth requires GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI on the backend.");
-        } else {
-          studentApi.startGmailConnect();
-          return;
-        }
-      } else {
-        const result = integration
-          ? await studentApi.disconnectIntegration(platform)
-          : await studentApi.connectIntegration(platform);
+      if (gmailStatus?.connected) {
+        const result = await studentApi.disconnectGmail();
+        setGmailStatus((current) => current ? { ...current, connected: false } : current);
+        setEmails([]);
         setMessage(result.message);
+      } else if (!gmailStatus?.configured) {
+        setActionError("Gmail OAuth requires GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_REDIRECT_URI on the backend.");
+      } else {
+        studentApi.startGmailConnect();
+        return;
       }
       await Promise.all([onChanged(), studentApi.getGmailStatus().then(setGmailStatus)]);
     } catch (requestError) {
@@ -80,14 +88,13 @@ export default function IntegrationSection({ items, loading, error, onChanged }:
   return (
     <SectionCard
       title="Connected apps"
-      subtitle="Manage your student tools. Connections require each provider’s official OAuth approval."
+      subtitle="Manage your student tools. Gmail uses official read-only OAuth when configured on the backend."
       action={<span className="count-label">{connectedCount} connected</span>}
     >
-      <p className="integration-notice">OAuth is not configured for these providers. A connection request will never be displayed as connected unless the provider flow actually succeeds.</p>
       {message && <div className="manager-feedback" role="status">{message}</div>}
       {actionError && <div className="manager-error" role="alert">{actionError}</div>}
       {error && <SectionError message={error} />}
-      {loading && items.length === 0 ? <div className="notification-empty">Loading integrations…</div> : (
+      {loading && items.length === 0 && !gmailStatus ? <div className="notification-empty">Loading integrations…</div> : (
         <div className="integration-grid">
           {platforms.map((platform) => {
             const integration = integrationByPlatform.get(platform);
@@ -95,19 +102,58 @@ export default function IntegrationSection({ items, loading, error, onChanged }:
             const connected = isGmail
               ? gmailStatus?.connected === true
               : integration?.status === "connected";
-            const pending = Boolean(integration && !connected);
             const gmailConfigured = gmailStatus?.configured === true;
             return (
               <article className="integration-card" key={platform}>
                 <span className="integration-logo" aria-hidden="true">{platform.slice(0, 1).toUpperCase()}</span>
-                <div className="integration-copy"><strong>{platform}</strong><span>{connected ? integration?.platform_user_id || "Connected account" : isGmail ? gmailConfigured ? "Gmail read-only access" : "Configure Gmail OAuth on the server" : pending ? "Official OAuth approval required" : "Not connected"}</span></div>
-                <span className={`integration-status${connected ? " connected" : ""}`}><span />{connected ? "Connected" : isGmail ? gmailConfigured ? "Ready to connect" : "Setup required" : pending ? "OAuth required" : "Not connected"}</span>
-                <button className="integration-action" type="button" disabled={busyPlatform === platform || (isGmail && !gmailStatus)} onClick={() => void update(platform, integration)}>
-                  {busyPlatform === platform ? "Working…" : isGmail ? connected ? "Disconnect" : "Connect" : pending || connected ? "Remove" : "Connect"}
+                <div className="integration-copy">
+                  <strong>{platform}</strong>
+                  <span>
+                    {connected
+                      ? integration?.platform_user_id || "Connected account"
+                      : isGmail
+                        ? gmailConfigured ? "Gmail read-only access" : "Configure Gmail OAuth in .env"
+                        : "Coming soon"}
+                  </span>
+                </div>
+                <span className={`integration-status${connected ? " connected" : ""}`}>
+                  <span />
+                  {connected ? "Connected" : isGmail ? (gmailConfigured ? "Ready to connect" : "Setup required") : "Coming soon"}
+                </span>
+                <button
+                  className="integration-action"
+                  type="button"
+                  disabled={!isGmail || busyPlatform === platform || !gmailStatus}
+                  onClick={() => void update(platform)}
+                >
+                  {busyPlatform === platform ? "Working…" : isGmail ? (connected ? "Disconnect" : "Connect") : "Coming soon"}
                 </button>
               </article>
             );
           })}
+        </div>
+      )}
+
+      {gmailStatus?.connected && (
+        <div className="section-space">
+          <strong>Recent Gmail messages</strong>
+          {emailsLoading ? (
+            <div className="notification-empty">Loading recent emails…</div>
+          ) : emails.length === 0 ? (
+            <div className="notification-empty">No recent emails found.</div>
+          ) : (
+            <div className="list-stack">
+              {emails.map((email) => (
+                <article className="feed-row" key={email.id}>
+                  <span className="feed-dot" aria-hidden="true" />
+                  <div className="row-main">
+                    <strong>{email.subject || "(No subject)"}</strong>
+                    <span>{email.from}{email.snippet ? ` · ${email.snippet}` : ""}</span>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </SectionCard>

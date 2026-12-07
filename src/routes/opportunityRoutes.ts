@@ -1,8 +1,9 @@
 import express from "express";
 import { pool } from "../db";
 import { USE_MOCK_DATA } from "../config";
-import { createRecord, deleteRecord, listCatalogRecords, listRecords, updateMockOpportunityTracking, updateRecord } from "../mockRepository";
+import { createRecord, deleteRecord, listCatalogRecords, updateMockOpportunityTracking, updateRecord } from "../mockRepository";
 import { parseCatalogId, validTrackingPatch } from "../applicationTracking";
+import { validateOpportunityInput } from "../recordValidation";
 import {
   computeCompatibilityProfile,
   computeMatchScore,
@@ -13,30 +14,37 @@ import {
 } from "../matchingService";
 
 const router = express.Router();
+const opportunityColumns = ["title", "description", "source", "deadline", "category", "eligibility", "location", "link"] as const;
 
-// Get all opportunities with matching
 router.get("/", async (req, res) => {
   try {
     const userId = (req as any).user?.userId as number | undefined;
     if (!userId) return res.status(401).json({ message: "Please sign in to continue." });
     if (USE_MOCK_DATA) return res.json(listCatalogRecords("opportunities", userId));
-    
-    const result = await pool.query(
-      `SELECT o.id, o.title, o.description, o.deadline, o.category, o.source, o.eligibility, o.location, o.link, o.created_at,
-              COALESCE(t.saved, FALSE) AS saved, t.application_status
-       FROM opportunities o
-       LEFT JOIN user_opportunity_tracking t ON t.opportunity_id = o.id AND t.user_id = $1
-       WHERE o.user_id IS NULL OR o.user_id = $1
-       ORDER BY o.deadline ASC`,
-      [userId],
-    );
-    
+
+    const [result, signalsResult] = await Promise.all([
+      pool.query(
+        `SELECT o.id, o.title, o.description, o.deadline, o.category, o.source, o.eligibility, o.location, o.link, o.created_at,
+                COALESCE(t.saved, FALSE) AS saved, t.application_status
+         FROM opportunities o
+         LEFT JOIN user_opportunity_tracking t ON t.opportunity_id = o.id AND t.user_id = $1
+         WHERE o.user_id IS NULL OR o.user_id = $1
+         ORDER BY o.deadline ASC`,
+        [userId],
+      ),
+      pool.query(
+        `SELECT DISTINCT category FROM assignments WHERE user_id = $1 AND category IS NOT NULL
+         UNION
+         SELECT DISTINCT category FROM tasks WHERE user_id = $1 AND category IS NOT NULL`,
+        [userId],
+      ),
+    ]);
+
     const opportunities = result.rows;
-    
-    // Compute matches for each opportunity
-    const profile = computeCompatibilityProfile(userId, opportunities, []);
-    
-    const matchedOpporunities = opportunities.map((opp) => {
+    const categories = signalsResult.rows.map((row: any) => row.category).filter((v: unknown): v is string => typeof v === "string");
+    const profile = computeCompatibilityProfile(userId, opportunities, [], { categories });
+
+    const matchedOpportunities = opportunities.map((opp) => {
       const { overall, skillsMatch, eligibilityMatch, locationMatch, deadlineProximity } = computeMatchScore(
         profile,
         {
@@ -45,9 +53,9 @@ router.get("/", async (req, res) => {
           description: opp.description,
           location: opp.location,
           deadline: new Date(opp.deadline),
-        }
+        },
       );
-      
+
       const category = matchCategoryFromScore(overall);
       const eligibility = assessEligibility(profile, opp.eligibility);
       const dlStatus = deadlineStatus(new Date(opp.deadline));
@@ -59,9 +67,9 @@ router.get("/", async (req, res) => {
         skillsMatch,
         eligibilityMatch,
         locationMatch,
-        deadlineProximity
+        deadlineProximity,
       );
-      
+
       return {
         ...opp,
         matchScore: overall,
@@ -73,15 +81,14 @@ router.get("/", async (req, res) => {
         matchFactors: { skillsMatch, eligibilityMatch, locationMatch, deadlineProximity },
       };
     });
-    
-    res.json(matchedOpporunities);
-  } catch (err: any) {
-    console.error(err);
-    res.status(500).send("Server error");
+
+    return res.json(matchedOpportunities);
+  } catch (err) {
+    console.error("Opportunities could not be loaded:", err);
+    return res.status(500).json({ message: "We could not load opportunities. Please try again." });
   }
 });
 
-// Save/unsave an opportunity or track its application progress for the signed-in user.
 router.put("/:id/tracking", async (req, res) => {
   const userId = (req as any).user?.userId as number | undefined;
   if (!Number.isSafeInteger(userId) || !userId) return res.status(401).json({ message: "Please sign in to continue." });
@@ -115,91 +122,75 @@ router.put("/:id/tracking", async (req, res) => {
   }
 });
 
-// Create opportunity
 router.post("/", async (req, res) => {
-  const { title, description, source, deadline, category, eligibility, location, link } = req.body;
+  const userId = (req as any).user?.userId as number | undefined;
+  if (!userId) return res.status(401).json({ message: "Please sign in to continue." });
+  const parsed = validateOpportunityInput(req.body, true);
+  if (!parsed.valid) return res.status(400).json({ message: parsed.message });
+
   try {
-    const userId = (req as any).user?.userId as number | undefined;
-    if (!userId) return res.status(401).json({ message: "Please sign in to continue." });
-    if (USE_MOCK_DATA) {
-      return res.status(201).json(createRecord("opportunities", { title, description, source, deadline, category, eligibility, location, link }, userId));
-    }
+    if (USE_MOCK_DATA) return res.status(201).json(createRecord("opportunities", parsed.value, userId));
+    const v = parsed.value;
     const result = await pool.query(
-      "INSERT INTO opportunities (title, description, source, deadline, category, eligibility, location, link, user_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *",
-      [title, description, source, deadline, category, eligibility, location, link, userId]
+      `INSERT INTO opportunities (title, description, source, deadline, category, eligibility, location, link, user_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       RETURNING id, title, description, source, deadline, category, eligibility, location, link, user_id, created_at`,
+      [v.title, v.description ?? null, v.source ?? null, v.deadline, v.category ?? null, v.eligibility ?? null, v.location ?? null, v.link ?? null, userId],
     );
-    res.status(201).json(result.rows[0]);
-  } catch (err: any) {
-    console.error(err);
-    res.status(500).send("Server error");
+    return res.status(201).json(result.rows[0]);
+  } catch {
+    console.error("Opportunity could not be created.");
+    return res.status(500).json({ message: "We could not create that opportunity. Please try again." });
   }
 });
 
-// Update opportunity
 router.put("/:id", async (req, res) => {
-  const { title, description, source, deadline, category, eligibility, location, link } = req.body;
+  const userId = (req as any).user?.userId as number | undefined;
+  if (!userId) return res.status(401).json({ message: "Please sign in to continue." });
+  const id = parseCatalogId(req.params.id);
+  if (!id) return res.status(400).json({ message: "Opportunity ID must be a positive number." });
+  const parsed = validateOpportunityInput(req.body);
+  if (!parsed.valid) return res.status(400).json({ message: parsed.message });
+
   try {
-    const userId = (req as any).user?.userId as number | undefined;
-    if (!userId) return res.status(401).json({ message: "Please sign in to continue." });
     if (USE_MOCK_DATA) {
-      const opportunity = updateRecord("opportunities", Number(req.params.id), { title, description, source, deadline, category, eligibility, location, link }, userId);
-      if (!opportunity) return res.status(404).json({ message: "Opportunity not found" });
-      return res.json(opportunity);
+      const opportunity = updateRecord("opportunities", id, parsed.value, userId);
+      return opportunity ? res.json(opportunity) : res.status(404).json({ message: "Opportunity not found." });
     }
+    const entries = opportunityColumns.filter((column) => Object.prototype.hasOwnProperty.call(parsed.value, column));
+    const setClause = entries.map((column, index) => `${column} = $${index + 1}`).join(", ");
+    const values = entries.map((column) => parsed.value[column]);
     const result = await pool.query(
-      "UPDATE opportunities SET title = $1, description = $2, source = $3, deadline = $4, category = $5, eligibility = $6, location = $7, link = $8 WHERE id = $9 AND user_id = $10 RETURNING *",
-      [title, description, source, deadline, category, eligibility, location, link, req.params.id, userId]
+      `UPDATE opportunities SET ${setClause} WHERE id = $${entries.length + 1} AND user_id = $${entries.length + 2}
+       RETURNING id, title, description, source, deadline, category, eligibility, location, link, user_id, created_at`,
+      [...values, id, userId],
     );
-    if (result.rows.length === 0) {
-      return res.status(404).json({ message: "Opportunity not found" });
-    }
-    res.json(result.rows[0]);
-  } catch (err: any) {
-    console.error(err);
-    res.status(500).send("Server error");
+    return result.rows[0] ? res.json(result.rows[0]) : res.status(404).json({ message: "Opportunity not found." });
+  } catch {
+    console.error("Opportunity could not be updated.");
+    return res.status(500).json({ message: "We could not update that opportunity. Please try again." });
   }
 });
 
-// Delete opportunity
 router.delete("/:id", async (req, res) => {
-  try {
-    const userId = (req as any).user?.userId as number | undefined;
-    if (!userId) return res.status(401).json({ message: "Please sign in to continue." });
-    if (USE_MOCK_DATA) {
-      const opportunity = deleteRecord("opportunities", Number(req.params.id), userId);
-      if (!opportunity) return res.status(404).json({ message: "Opportunity not found" });
-      return res.json({ message: "Opportunity removed" });
-    }
-    const result = await pool.query(
-      "DELETE FROM opportunities WHERE id = $1 AND user_id = $2 RETURNING *",
-      [req.params.id, userId]
-    );
-    if (result.rows.length === 0) {
-      return res.status(404).json({ message: "Opportunity not found" });
-    }
-    res.json({ message: "Opportunity removed" });
-  } catch (err: any) {
-    console.error(err);
-    res.status(500).send("Server error");
-  }
-});
+  const userId = (req as any).user?.userId as number | undefined;
+  if (!userId) return res.status(401).json({ message: "Please sign in to continue." });
+  const id = parseCatalogId(req.params.id);
+  if (!id) return res.status(400).json({ message: "Opportunity ID must be a positive number." });
 
-// Get high priority tasks
-router.get("/priority/high", async (req, res) => {
   try {
-    const userId = (req as any).user?.userId as number | undefined;
-    if (!userId) return res.status(401).json({ message: "Please sign in to continue." });
     if (USE_MOCK_DATA) {
-      return res.json(listRecords("tasks", "due_date", "asc", userId).filter((task) => task.priority === "High"));
+      const opportunity = deleteRecord("opportunities", id, userId);
+      return opportunity ? res.json({ message: "Opportunity removed." }) : res.status(404).json({ message: "Opportunity not found." });
     }
     const result = await pool.query(
-      "SELECT * FROM tasks WHERE user_id = $1 AND priority = 'High' ORDER BY due_date ASC",
-      [userId]
+      "DELETE FROM opportunities WHERE id = $1 AND user_id = $2 RETURNING id",
+      [id, userId],
     );
-    res.json(result.rows);
-  } catch (err: any) {
-    console.error(err);
-    res.status(500).send("Server error");
+    return result.rows[0] ? res.json({ message: "Opportunity removed." }) : res.status(404).json({ message: "Opportunity not found." });
+  } catch {
+    console.error("Opportunity could not be deleted.");
+    return res.status(500).json({ message: "We could not delete that opportunity. Please try again." });
   }
 });
 
